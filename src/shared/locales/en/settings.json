@@ -760,7 +760,7 @@
   "advanced": {
     "proxy": {
       "name": "Proxy",
-      "description": "For agents, npx and updates.",
+      "description": "For agents without their own, npx and updates.",
       "keywords": "http https network",
       "useEnvironment": "Use the environment",
       "custom": "Custom",
@@ -1108,6 +1108,21 @@
       "button": "Rename",
       "title": "Rename agent",
       "save": "Save"
+    },
+    "proxy": {
+      "name": "Proxy",
+      "description": "How this agent reaches the network. Other agents keep their own.",
+      "keywords": "network proxy direct socks http https",
+      "add": "Network proxy",
+      "inherit": "Follow global",
+      "direct": "No proxy",
+      "custom": "Custom",
+      "inheritNote": "Following the global proxy: {{value}}",
+      "inheritEnvironment": "the environment’s proxy",
+      "directNote": "Connects straight out, whatever the global proxy is.",
+      "loopbackNote": "This computer’s own addresses never go to the proxy.",
+      "invalid": "Enter a URL such as http://proxy.example.com:8080",
+      "nextSession": "Takes effect when this agent next starts: at once when no turn is running, and the moment a running turn ends otherwise."
     },
     "add": {
       "button": "Add agent",

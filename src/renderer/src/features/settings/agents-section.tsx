@@ -30,6 +30,7 @@ import {
   agentColor,
   isAgentColor,
   type AgentColor,
+  type AgentProxySettings,
 } from '@shared/settings'
 import { MULTI_AGENT_HARNESSES, type AgentId, type HarnessId } from '@shared/thread'
 import { AgentMark, AgentTile } from '@renderer/components/agents/agent-mark'
@@ -103,11 +104,14 @@ import {
   IconAction,
   PathText,
   Pill,
+  Segmented,
   SetButton,
   SettingSelect,
   SettingSwitch,
   Skel,
 } from './controls'
+import { ProxyFields } from './proxy-fields'
+import { isProxyUrl, type ProxyDraft } from './proxy-draft'
 import { AutoCompactRows } from './auto-compact-rows'
 import { AgentCapabilitiesGroup } from './agent-capabilities'
 import { ClaudeSettingsRows } from './claude-settings-rows'
@@ -305,6 +309,9 @@ export function AgentsFooter() {
 
 type Login = 'terminal' | 'api-key'
 
+/** How an agent added here leaves by: the global proxy, none, or one of its own. */
+type ProxyChoice = 'inherit' | 'direct' | 'custom'
+
 /**
  * Adding an agent: its harness, its name, its folder (a new one or an existing one picked in the
  * dialog), and how it signs in: in a terminal, or with an API key the harness keeps.
@@ -330,6 +337,9 @@ function AddAgentDialog({
   const [login, setLogin] = useState<Login>('terminal')
   const [site, setSite] = useState<CodebuddySite>('international')
   const [key, setKey] = useState({ baseUrl: '', key: '', model: '' })
+  const [proxy, setProxy] = useState<ProxyChoice>('inherit')
+  const [proxyDraft, setProxyDraft] = useState<ProxyDraft>({ url: '', noProxy: '' })
+  const [createdId, setCreatedId] = useState<AgentId | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const chosen = harnesses.find((h) => h.harnessId === harness) ?? harnesses[0]
@@ -345,10 +355,16 @@ function AddAgentDialog({
   // A harness Kettu hands no key to, such as Google Antigravity, signs in on the agent's page.
   const takesKey = !!chosen?.apiKey
   const loginMode: Login = keyOnly ? 'api-key' : takesKey ? login : 'terminal'
+  // A URL is said to be wrong once one is typed, not the moment Custom is picked, though an empty
+  // one keeps the agent from being added until it is in.
+  const proxyTyped = proxyDraft.url.trim() !== ''
+  const proxyBlocked = proxy === 'custom' && !isProxyUrl(proxyDraft.url)
+  const proxyInvalid = proxyBlocked && proxyTyped
   const valid =
     !!chosen &&
     trimmed.length > 0 &&
     !tooLong &&
+    !proxyBlocked &&
     (useDefault || multiple) &&
     (selectedFolder !== 'existing' || picked !== null) &&
     (useDefault || loginMode === 'terminal' || key.key.trim().length > 0)
@@ -360,6 +376,9 @@ function AddAgentDialog({
     setLogin('terminal')
     setSite('international')
     setKey({ baseUrl: '', key: '', model: '' })
+    setProxy('inherit')
+    setProxyDraft({ url: '', noProxy: '' })
+    setCreatedId(null)
     setError(null)
     setBusy(false)
   }
@@ -382,17 +401,33 @@ function AddAgentDialog({
     setBusy(true)
     setError(null)
     try {
-      const id = useDefault
-        ? chosen.harnessId
-        : await api.settings.addAgent(
-            chosen.harnessId,
-            trimmed,
-            selectedFolder === 'new' ? null : picked,
-          )
+      // An agent added once is kept, so a step that fails after it can be tried again without
+      // adding a second one.
+      const id =
+        createdId ??
+        (useDefault
+          ? chosen.harnessId
+          : await api.settings.addAgent(
+              chosen.harnessId,
+              trimmed,
+              selectedFolder === 'new' ? null : picked,
+            ))
+      setCreatedId(id)
       if (useDefault) {
         await useSettingsStore.getState().update({
           agents: { [chosen.harnessId]: { enabled: true, hidden: false } },
         })
+      }
+      if (proxy !== 'inherit') {
+        const own: AgentProxySettings =
+          proxy === 'custom'
+            ? {
+                mode: 'custom',
+                url: proxyDraft.url.trim(),
+                noProxy: proxyDraft.noProxy.trim(),
+              }
+            : { mode: 'direct' }
+        await useSettingsStore.getState().update({ agentProxies: { [id]: own } })
       }
       await listed(useAgentsStore, id)
       if (keyOnly) {
@@ -518,6 +553,34 @@ function AddAgentDialog({
                   </>
                 )}
               </RadioGroup>
+            </SettingsField>
+            <SettingsField label={t('agents.proxy.add')} hint={t('agents.proxy.description')}>
+              <Segmented
+                label={t('agents.proxy.add')}
+                value={proxy}
+                options={[
+                  { value: 'inherit', label: t('agents.proxy.inherit') },
+                  { value: 'direct', label: t('agents.proxy.direct') },
+                  { value: 'custom', label: t('agents.proxy.custom') },
+                ]}
+                onChange={(next) => setProxy(next as ProxyChoice)}
+              />
+              {proxy === 'custom' && (
+                <ProxyFields
+                  draft={proxyDraft}
+                  invalid={proxyInvalid}
+                  note={
+                    proxyInvalid
+                      ? t('agents.proxy.invalid')
+                      : proxyTyped
+                        ? t('agents.proxy.loopbackNote')
+                        : null
+                  }
+                  onChange={setProxyDraft}
+                  onCommit={() => {}}
+                  onBlur={() => {}}
+                />
+              )}
             </SettingsField>
             {keyOnly && (
               <SettingsField label={t('agents.add.site')} hint={t('agents.add.siteHint')}>
@@ -1340,6 +1403,7 @@ function ConfigurationGroup({ status }: { status: AgentStatus }) {
             {t('agents.openHarnessButton')}
           </SetButton>
         </RowFrame>
+        <AgentProxyRow key={`proxy-${status.id}`} status={status} />
         {takesStartMode(status.id) && <StartModeRow key={status.id} status={status} />}
         {takesAutoCompact(status.id) && <AutoCompactRows key={status.id} status={status} />}
         {takesClaudeSettings(status.id) && <ClaudeSettingsRows key={status.id} status={status} />}
@@ -1378,6 +1442,107 @@ function ConfigurationGroup({ status }: { status: AgentStatus }) {
         )}
       </RowGroup>
     </section>
+  )
+}
+
+/**
+ * How one agent reaches the network: the global proxy unless it goes straight out or has one of its
+ * own. A change applies to the sessions it starts next, which the row says.
+ */
+function AgentProxyRow({ status }: { status: AgentStatus }) {
+  const { useSettingsStore } = useHostScope()
+  const { t } = useTranslation('settings')
+  const global = useSettingsStore((s) => s.settings.proxy)
+  const own = useSettingsStore((s) => s.settings.agentProxies?.[status.id])
+  const [apply, error] = useApply()
+  const [draft, setDraft] = useState<ProxyDraft>({
+    url: own?.mode === 'custom' ? own.url : '',
+    noProxy: own?.mode === 'custom' ? own.noProxy : '',
+  })
+  const [invalid, setInvalid] = useState(false)
+  const [choosing, setChoosing] = useState(false)
+  const choice = own?.mode ?? 'inherit'
+  const custom = choice === 'custom' || choosing
+  const name = t('agents.proxy.name')
+  const set = (next: AgentProxySettings | null) => apply({ agentProxies: { [status.id]: next } })
+
+  const save = () => {
+    const url = draft.url.trim()
+    if (!isProxyUrl(url)) {
+      setInvalid(true)
+      return
+    }
+    setInvalid(false)
+    const noProxy = draft.noProxy.trim()
+    if (own?.mode === 'custom' && own.url === url && own.noProxy === noProxy) return
+    set({ mode: 'custom', url, noProxy })
+  }
+
+  const choose = (next: 'inherit' | 'direct' | 'custom') => {
+    if (next === 'inherit') {
+      setChoosing(false)
+      setInvalid(false)
+      if (own) set(null)
+      return
+    }
+    if (next === 'direct') {
+      setChoosing(false)
+      setInvalid(false)
+      if (own?.mode !== 'direct') set({ mode: 'direct' })
+      return
+    }
+    if (draft.url.trim()) save()
+    else setChoosing(true)
+  }
+
+  const note = invalid
+    ? t('agents.proxy.invalid')
+    : choice === 'inherit'
+      ? t('agents.proxy.inheritNote', {
+          value: global.mode === 'custom' ? global.url : t('agents.proxy.inheritEnvironment'),
+        })
+      : choice === 'direct'
+        ? t('agents.proxy.directNote')
+        : t('agents.proxy.loopbackNote')
+  return (
+    <RowShell id="agent-proxy">
+      <RowLine text={<RowText name={name} description={t('agents.proxy.description')} />}>
+        <Segmented
+          label={name}
+          value={choice}
+          options={[
+            { value: 'inherit', label: t('agents.proxy.inherit') },
+            { value: 'direct', label: t('agents.proxy.direct') },
+            { value: 'custom', label: t('agents.proxy.custom') },
+          ]}
+          onChange={(next) => choose(next as 'inherit' | 'direct' | 'custom')}
+        />
+      </RowLine>
+      {custom && (
+        <ProxyFields
+          draft={draft}
+          invalid={invalid}
+          note={note}
+          autoFocus={choosing}
+          onChange={setDraft}
+          onCommit={save}
+          onBlur={save}
+        />
+      )}
+      {!custom && (
+        <p className="k-row-note" data-wrap="">
+          {note}
+        </p>
+      )}
+      <p className="k-row-note" data-wrap="">
+        {t('agents.proxy.nextSession')}
+      </p>
+      {error && (
+        <p role="status" className="k-row-note k-error" data-wrap="">
+          {error}
+        </p>
+      )}
+    </RowShell>
   )
 }
 

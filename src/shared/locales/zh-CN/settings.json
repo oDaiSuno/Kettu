@@ -758,7 +758,7 @@
   "advanced": {
     "proxy": {
       "name": "代理",
-      "description": "用于智能体、npx 和更新。",
+      "description": "用于没有单独设置代理的智能体、npx 和更新。",
       "keywords": "代理 网络 proxy http https network",
       "useEnvironment": "使用环境变量",
       "custom": "自定义",
@@ -1101,6 +1101,21 @@
       "button": "改名",
       "title": "给智能体改名",
       "save": "保存"
+    },
+    "proxy": {
+      "name": "代理",
+      "description": "这个智能体怎么连网。其他智能体各用各的。",
+      "keywords": "代理 网络 proxy direct socks http https",
+      "add": "网络代理",
+      "inherit": "跟随全局",
+      "direct": "不使用代理",
+      "custom": "自定义",
+      "inheritNote": "正在跟随全局代理：{{value}}",
+      "inheritEnvironment": "环境变量里的代理",
+      "directNote": "直接连出，不管全局代理怎么设。",
+      "loopbackNote": "本机地址不会送进代理。",
+      "invalid": "请输入 URL，例如 http://proxy.example.com:8080",
+      "nextSession": "在这个智能体下次启动时生效：没有回合在跑就立刻；有回合在跑，则等它一结束就换。"
     },
     "add": {
       "button": "添加智能体",

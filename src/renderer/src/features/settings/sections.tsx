@@ -1,12 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type ReactNode,
-} from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Copy01Icon,
   Globe02Icon,
@@ -96,7 +88,6 @@ import {
   RevealButton,
   Segmented,
   SetButton,
-  SetInput,
   SelectFace,
   SettingSelect,
   SettingSwitch,
@@ -105,6 +96,8 @@ import {
 } from './controls'
 import type { AllowedSite } from './allowed-sites'
 import { LanguageFlag } from './language-flag'
+import { ProxyFields } from './proxy-fields'
+import { isProxyUrl, type ProxyDraft } from './proxy-draft'
 import { BlockLine, FlashMark, GroupNote, ItemLine, Notice, Thing } from './rows'
 import { useApply } from './use-apply'
 
@@ -1114,32 +1107,30 @@ export function TestNotification() {
 
 // ---- Advanced
 
-const isComposing = (event: KeyboardEvent<HTMLInputElement>): boolean =>
-  event.nativeEvent.isComposing || event.keyCode === 229
-
 export function Proxy({ label }: { label: ReactNode }) {
   const { t } = useTranslation('settings')
   const proxy = useSettings().proxy
   const [apply, error] = useApply()
-  const [url, setUrl] = useState(proxy.mode === 'custom' ? proxy.url : '')
-  const [noProxy, setNoProxy] = useState(proxy.mode === 'custom' ? proxy.noProxy : '')
+  const [draft, setDraft] = useState<ProxyDraft>({
+    url: proxy.mode === 'custom' ? proxy.url : '',
+    noProxy: proxy.mode === 'custom' ? proxy.noProxy : '',
+  })
   const [invalid, setInvalid] = useState(false)
   // Custom shows its fields before any URL is saved; the setting changes once a valid URL is in.
   const [choosing, setChoosing] = useState(false)
   const custom = proxy.mode === 'custom' || choosing
   const inUse = proxy.mode === 'custom'
-  const urlInput = useRef<HTMLInputElement>(null)
-  const noteId = useId()
 
   const save = () => {
-    const trimmed = url.trim()
-    if (!/^(https?|socks[45]?):\/\/[^\s]+$/i.test(trimmed)) {
+    const url = draft.url.trim()
+    if (!isProxyUrl(url)) {
       setInvalid(true)
       return
     }
     setInvalid(false)
-    if (proxy.mode === 'custom' && proxy.url === trimmed && proxy.noProxy === noProxy.trim()) return
-    apply({ proxy: { mode: 'custom', url: trimmed, noProxy: noProxy.trim() } })
+    const noProxy = draft.noProxy.trim()
+    if (proxy.mode === 'custom' && proxy.url === url && proxy.noProxy === noProxy) return
+    apply({ proxy: { mode: 'custom', url, noProxy } })
   }
 
   const choose = (mode: 'environment' | 'custom') => {
@@ -1147,11 +1138,8 @@ export function Proxy({ label }: { label: ReactNode }) {
       setChoosing(false)
       setInvalid(false)
       if (proxy.mode !== 'environment') apply({ proxy: { mode: 'environment' } })
-    } else if (url.trim()) save()
-    else {
-      setChoosing(true)
-      requestAnimationFrame(() => urlInput.current?.focus())
-    }
+    } else if (draft.url.trim()) save()
+    else setChoosing(true)
   }
   const note = invalid ? 'advanced.proxy.invalid' : inUse ? null : 'advanced.proxy.environmentNote'
   return (
@@ -1169,43 +1157,15 @@ export function Proxy({ label }: { label: ReactNode }) {
         />
       </BlockLine>
       {custom && (
-        <div className="k-subrows ui-ss-rise">
-          <label className="k-subrow">
-            <span className="ui-sg-label">
-              <b>{t('advanced.proxy.url')}</b>
-            </span>
-            <SetInput
-              ref={urlInput}
-              value={url}
-              placeholder="http://proxy.example.com:8080"
-              spellCheck={false}
-              aria-invalid={invalid || undefined}
-              aria-describedby={note ? noteId : undefined}
-              onChange={(e) => setUrl(e.target.value)}
-              onBlur={() => (url.trim() || proxy.mode === 'custom') && save()}
-              onKeyDown={(e) => e.key === 'Enter' && !isComposing(e) && save()}
-              className="k-input--wide"
-            />
-          </label>
-          <label className="k-subrow">
-            <span className="ui-sg-label">
-              <b>{t('advanced.proxy.noProxyFor')}</b>
-            </span>
-            <SetInput
-              value={noProxy}
-              placeholder="localhost, 127.0.0.1, .internal"
-              spellCheck={false}
-              onChange={(e) => setNoProxy(e.target.value)}
-              onBlur={() => url.trim() && save()}
-              onKeyDown={(e) => e.key === 'Enter' && !isComposing(e) && save()}
-              className="k-input--wide"
-            />
-          </label>
-          {/* Mounted while the fields show, so a screen reader hears each change of its text. */}
-          <p id={noteId} role="status" className="k-subnote" data-invalid={invalid || undefined}>
-            {note && t(note)}
-          </p>
-        </div>
+        <ProxyFields
+          draft={draft}
+          invalid={invalid}
+          note={note ? t(note) : null}
+          autoFocus={choosing}
+          onChange={setDraft}
+          onCommit={save}
+          onBlur={() => (draft.url.trim() || proxy.mode === 'custom') && save()}
+        />
       )}
     </>
   )

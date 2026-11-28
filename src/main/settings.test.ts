@@ -14,8 +14,10 @@ import {
   effectiveDirect,
   hostSettings,
   mergeSettings,
+  parseSettingsFile,
   validateSettingsPatch,
   withOwnRelay,
+  withoutAgent,
 } from './settings-schema'
 
 let dir: string
@@ -1625,5 +1627,113 @@ describe('host diagnostics.verboseUntil exposure to paired devices', () => {
     ]) {
       expect(() => validateSettingsPatch({ diagnostics: { verboseUntil: bad } })).toThrow()
     }
+  })
+})
+
+describe('an agent’s own proxy', () => {
+  const own = { mode: 'custom' as const, url: 'http://agents.example.com:3128', noProxy: '.corp' }
+
+  it('is kept per agent, and a null clears it back to the global proxy', () => {
+    const set = mergeSettings(DEFAULT_SETTINGS, {
+      agentProxies: { 'antigravity~work': own, antigravity: { mode: 'direct' } },
+    })
+    expect(set.agentProxies).toEqual({ 'antigravity~work': own, antigravity: { mode: 'direct' } })
+    const cleared = mergeSettings(set, { agentProxies: { antigravity: null } })
+    expect(cleared.agentProxies).toEqual({ 'antigravity~work': own })
+    expect(mergeSettings(DEFAULT_SETTINGS, { agentProxies: {} }).agentProxies).toEqual({})
+    expect(DEFAULT_SETTINGS.agentProxies).toEqual({})
+  })
+
+  it('trims what is typed, and keeps direct entries bare', () => {
+    const set = mergeSettings(DEFAULT_SETTINGS, {
+      agentProxies: {
+        antigravity: { mode: 'custom', url: '  http://a.example:1  ', noProxy: ' .corp ' },
+      },
+    })
+    expect(set.agentProxies['antigravity']).toEqual({
+      mode: 'custom',
+      url: 'http://a.example:1',
+      noProxy: '.corp',
+    })
+  })
+
+  it('takes the same URLs as the global proxy, and nothing else', () => {
+    for (const url of [
+      'http://a:1',
+      'https://a:1',
+      'socks5://a:1',
+      'socks4://a:1',
+      'socks://a:1',
+    ]) {
+      expect(
+        validateSettingsPatch({
+          agentProxies: { antigravity: { mode: 'custom', url, noProxy: '' } },
+        }),
+      ).toEqual({ agentProxies: { antigravity: { mode: 'custom', url, noProxy: '' } } })
+    }
+    for (const url of ['ftp://a:1', 'agents.example.com:3128', 'http://', 'http://a b']) {
+      expect(() =>
+        validateSettingsPatch({
+          agentProxies: { antigravity: { mode: 'custom', url, noProxy: '' } },
+        }),
+      ).toThrow(/must be a proxy URL/)
+    }
+  })
+
+  it('refuses a mode it does not have, fields direct does not take, and a stranger id', () => {
+    expect(() =>
+      validateSettingsPatch({
+        agentProxies: { antigravity: { mode: 'environment', url: 'http://a:1', noProxy: '' } },
+      }),
+    ).toThrow(/"agentProxies.antigravity.mode" must be one of "direct", "custom"/)
+    expect(() =>
+      validateSettingsPatch({
+        agentProxies: { antigravity: { mode: 'direct', url: 'http://a:1' } },
+      }),
+    ).toThrow(/Unknown setting "agentProxies.antigravity.url"/)
+    expect(() => validateSettingsPatch({ agentProxies: { 'nope~x': { mode: 'direct' } } })).toThrow(
+      /is not an agent id/,
+    )
+    expect(() => validateSettingsPatch({ agentProxies: [] })).toThrow(/must be an object/)
+  })
+
+  it('drops what a hand-edited file names for no agent, and keeps the rest', () => {
+    const loaded = parseSettingsFile({
+      version: 1,
+      agentProxies: {
+        antigravity: { mode: 'direct' },
+        'claude-code~personal': own,
+        'nope~x': { mode: 'direct' },
+        'claude-code': { mode: 'custom', url: 'ftp://a:1', noProxy: '' },
+      },
+    })
+    expect(loaded.settings.agentProxies).toEqual({
+      antigravity: { mode: 'direct' },
+      'claude-code~personal': own,
+    })
+    expect(loaded.problems.join(' ')).toContain('"agentProxies.nope~x" is not an agent id')
+    expect(loaded.problems.join(' ')).toContain(
+      '"agentProxies.claude-code.url" must be a proxy URL',
+    )
+  })
+
+  it('leaves nothing behind when its agent is removed', () => {
+    const registered = mergeSettings(DEFAULT_SETTINGS, {
+      agents: { antigravity: { enabled: true } },
+      agentProxies: { antigravity: own, 'antigravity~work': { mode: 'direct' } },
+    })
+    expect(withoutAgent(registered, 'antigravity').agentProxies).toEqual({
+      'antigravity~work': { mode: 'direct' },
+    })
+  })
+
+  it('reaches the agent host, and a paired device changes the host’s own', () => {
+    const settings = mergeSettings(DEFAULT_SETTINGS, { agentProxies: { antigravity: own } })
+    expect(hostSettings(settings, 'en').agentProxies).toEqual({ antigravity: own })
+    expect(splitSettingsPatch({ agentProxies: { antigravity: own } })).toEqual({
+      host: { agentProxies: { antigravity: own } },
+      client: null,
+    })
+    expect(hostSettingsPart(settings).agentProxies).toEqual({ antigravity: own })
   })
 })

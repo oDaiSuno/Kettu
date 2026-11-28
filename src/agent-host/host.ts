@@ -948,6 +948,7 @@ export class AgentHost {
     const catalog = buildCatalog(options.fakeAgentPath)
     this.catalog = catalog
     this.env.setProxy(options.settings.proxy)
+    this.env.setAgentProxies(options.settings.agentProxies ?? {})
     this.env.setConfigFolders(configFolders(catalog, options.settings))
     this.execRunner = createExec(() => this.env.agentEnv() as NodeJS.ProcessEnv)
     const net = proxyFetch(() => this.env.agentEnv(), platform)
@@ -3008,6 +3009,9 @@ export class AgentHost {
     if (JSON.stringify(previous.proxy) !== JSON.stringify(next.proxy)) {
       this.env.setProxy(next.proxy)
       this.git?.setEnvironment(this.env.agentEnv() as NodeJS.ProcessEnv)
+    }
+    if (JSON.stringify(previous.agentProxies) !== JSON.stringify(next.agentProxies)) {
+      this.env.setAgentProxies(next.agentProxies ?? {})
     }
     if (previous.git.backgroundFetch !== next.git.backgroundFetch) {
       this.git?.setBackgroundFetch(next.git.backgroundFetch)

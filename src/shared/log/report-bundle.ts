@@ -63,15 +63,23 @@ function count(value: unknown): unknown {
   return isObject(value) ? { count: Object.keys(value).length } : value
 }
 
+/** A proxy's URL without its user name and password, the host and port alone kept. */
+function urlForReport(value: string): unknown {
+  const url = URL.parse(value)
+  if (!url) return SET
+  const credentials = url.username || url.password ? '<redacted>@' : ''
+  return `${url.protocol}//${credentials}${url.host}`
+}
+
 /**
  * Settings without what says who the user is or what they visit: the sites links open in, this
- * computer's name and own addresses, the own relay's address, the agents' given names and a
- * proxy's credentials. Paths stay, as they show how things are set up. Takes the whole file or a
+ * computer's name and own addresses, the own relay's address, the agents' given names and the
+ * credentials of a proxy. Paths stay, as they show how things are set up. Takes the whole file or a
  * patch of it, as a settings change in the log holds, and changes only the keys it has.
  */
 export function settingsForReport(settings: SettingsFile | Record<string, unknown>): unknown {
   const copy = structuredClone(settings) as Record<string, unknown>
-  const { thread, addedAgents, proxy, remote } = copy
+  const { thread, addedAgents, proxy, agentProxies, remote } = copy
   if (isObject(thread) && 'alwaysOpenIn' in thread) {
     copy['thread'] = { ...thread, alwaysOpenIn: count(thread['alwaysOpenIn']) }
   }
@@ -81,9 +89,17 @@ export function settingsForReport(settings: SettingsFile | Record<string, unknow
     )
   }
   if (isObject(proxy) && typeof proxy['url'] === 'string') {
-    const url = URL.parse(proxy['url'])
-    const credentials = url && (url.username || url.password) ? '<redacted>@' : ''
-    copy['proxy'] = { ...proxy, url: url ? `${url.protocol}//${credentials}${url.host}` : SET }
+    copy['proxy'] = { ...proxy, url: urlForReport(proxy['url']) }
+  }
+  if (isObject(agentProxies)) {
+    copy['agentProxies'] = Object.fromEntries(
+      Object.entries(agentProxies).map(([id, entry]) => [
+        id,
+        isObject(entry) && typeof entry['url'] === 'string'
+          ? { ...entry, url: urlForReport(entry['url']) }
+          : entry,
+      ]),
+    )
   }
   if (isObject(remote)) {
     const next = { ...remote }

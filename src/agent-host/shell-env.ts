@@ -8,7 +8,7 @@ import type { EnvironmentInfo } from '@shared/agent-host'
 import type { NodeRuntime } from '@shared/host-control'
 import { withLongPaths } from '@shared/git'
 import type { Platform } from '@shared/platform'
-import type { ProxySettings } from '@shared/settings'
+import type { AgentProxySettings, ProxySettings } from '@shared/settings'
 import type { AgentId } from '@shared/thread'
 import {
   deleteEnv,
@@ -85,29 +85,79 @@ export function withoutElectronVars(env: Env, platform: Platform): Env {
   return out
 }
 
-const PROXY_NAMES = ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY'] as const
+const PROXY_NAMES = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'] as const
 
 /**
- * A custom proxy replaces the proxy variables in both cases; on Windows, where names are
- * case-insensitive, only the upper-case forms are set so the two cannot disagree.
+ * Hosts that never go through a proxy: Kettu's own servers answer on loopback, and an agent's
+ * tools reach it there, so a proxy that carried them would cut the agent off from Kettu. Both
+ * forms of an IPv6 loopback are listed, since Chromium's rules and Node.js's parsers read one each.
  */
-export function applyProxy(env: Env, proxy: ProxySettings, platform: Platform): Env {
-  if (proxy.mode !== 'custom') return env
+const LOOPBACK_NO_PROXY = ['localhost', '127.0.0.1', '::1', '[::1]'] as const
+
+/** The bypass list a proxy leaves: what the user wrote, then the hosts that never go through it. */
+export function noProxyValue(text: string): string {
+  const parts = text
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part !== '')
+  const seen = new Set(parts.map((part) => part.toLowerCase()))
+  for (const host of LOOPBACK_NO_PROXY) {
+    if (seen.has(host.toLowerCase())) continue
+    parts.push(host)
+    seen.add(host.toLowerCase())
+  }
+  return parts.join(',')
+}
+
+/** `env` without any proxy variable, in both cases a shell may have set it in. */
+export function clearProxyVars(env: Env, platform: Platform): Env {
   const out = { ...env }
   for (const name of PROXY_NAMES) {
     deleteEnv(out, name, platform)
     deleteEnv(out, name.toLowerCase(), platform)
   }
+  return out
+}
+
+/**
+ * A custom proxy replaces the proxy variables in both cases; on Windows, where names are
+ * case-insensitive, only the upper-case forms are set so the two cannot disagree. `ALL_PROXY` goes
+ * too, since a program that reads it would otherwise leave by the proxy the user replaced.
+ */
+export function applyProxy(env: Env, proxy: ProxySettings, platform: Platform): Env {
+  if (proxy.mode !== 'custom') return env
+  const out = clearProxyVars(env, platform)
   const values: [string, string][] = [
     ['HTTP_PROXY', proxy.url],
     ['HTTPS_PROXY', proxy.url],
+    ['NO_PROXY', noProxyValue(proxy.noProxy)],
   ]
-  if (proxy.noProxy.trim() !== '') values.push(['NO_PROXY', proxy.noProxy.trim()])
   for (const [name, value] of values) {
     out[name] = value
     if (platform !== 'win32') out[name.toLowerCase()] = value
   }
   return out
+}
+
+/**
+ * `env` as one agent leaves: unchanged while it follows the global proxy, without any proxy while
+ * it goes straight out, and behind its own while it has one.
+ */
+export function applyAgentProxy(
+  env: Env,
+  own: AgentProxySettings | undefined,
+  platform: Platform,
+): Env {
+  if (own === undefined) return env
+  if (own.mode === 'direct') return clearProxyVars(env, platform)
+  return applyProxy(env, own, platform)
+}
+
+/** A proxy without its credentials, for a log or an event that says which one a session took. */
+export function proxySummary(proxy: ProxySettings): string {
+  if (proxy.mode !== 'custom') return 'environment'
+  const url = URL.parse(proxy.url)
+  return `custom(${url ? url.host : 'invalid'})`
 }
 
 /** An agent's own configuration folder, which wins over the same variable from the shell. */
@@ -439,6 +489,7 @@ export class EnvironmentService {
   private node: NodeProbe = { nodeVersion: null, npmPath: null, nodePath: null }
   private current: Promise<void> | null = null
   private proxy: ProxySettings = { mode: 'environment' }
+  private agentProxies: Partial<Record<AgentId, AgentProxySettings>> = {}
   private configFolders: Partial<Record<AgentId, ConfigFolder>> = {}
   private resolvedAt: number | null = null
   private listeners = new Set<(info: EnvironmentInfo) => void>()
@@ -498,20 +549,35 @@ export class EnvironmentService {
     this.proxy = proxy
   }
 
+  setAgentProxies(proxies: Partial<Record<AgentId, AgentProxySettings>>): void {
+    this.agentProxies = proxies
+  }
+
   setConfigFolders(folders: Partial<Record<AgentId, ConfigFolder>>): void {
     this.configFolders = folders
   }
 
   /**
    * The environment for agents and git: resolved, without Electron's variables, with the proxy.
-   * An agent's own adds its configuration folder; git, commands and the terminal go without one.
+   * An agent's own adds its own proxy and then its configuration folder; git, commands, the
+   * terminal and Kettu's own requests go without one, on the global proxy alone.
    */
   agentEnv(agentId?: AgentId): Env {
     const { platform } = this.deps
     const base = this.resolved?.env ?? withoutElectronVars(this.deps.baseEnv, platform)
     // Worktrees sit a level deeper than their projects, which passes MAX_PATH sooner on Windows.
     const env = withLongPaths(applyProxy(base, this.proxy, platform), platform)
-    return agentId ? applyConfigFolder(env, this.configFolders[agentId], platform) : env
+    if (agentId === undefined) return env
+    const proxied = applyAgentProxy(env, this.agentProxies[agentId], platform)
+    return applyConfigFolder(proxied, this.configFolders[agentId], platform)
+  }
+
+  /** Which proxy an agent leaves by, without credentials, for the log of its start. */
+  proxySource(agentId: AgentId): string {
+    const own = this.agentProxies[agentId]
+    if (own === undefined) return `proxy=global:${proxySummary(this.proxy)}`
+    if (own.mode === 'direct') return 'proxy=agent:direct'
+    return `proxy=agent:${proxySummary(own)}`
   }
 
   nodeProbe(): NodeProbe {

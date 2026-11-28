@@ -121,6 +121,9 @@ export interface SettingsFile {
   addedAgents: AddedAgent[] // in the order they were added
   disabledAgents: AgentId[] // turned off: never started, kept with everything they have
   proxy: ProxySettings
+  // An agent's own way out, which wins over `proxy`: absent follows it, `direct` goes straight
+  // out, `custom` uses the URL given. One the agent host reads for that agent's processes alone.
+  agentProxies: Partial<Record<AgentId, AgentProxySettings>>
   terminal: {
     shellPath?: string // picked in a native dialog; the platform default when absent
     fontSize: 12 | 13 | 14
@@ -355,6 +358,10 @@ export type ZoomStep = -1 | 0 | 1
 export type ProxySettings =
   { mode: 'environment' } | { mode: 'custom'; url: string; noProxy: string }
 
+/** How one agent reaches the network, when it does not follow `ProxySettings`. */
+export type AgentProxySettings =
+  { mode: 'direct' } | { mode: 'custom'; url: string; noProxy: string }
+
 export const DEFAULT_SETTINGS: SettingsFile = {
   version: 1,
   agentRegistrationVersion: 1,
@@ -414,6 +421,7 @@ export const DEFAULT_SETTINGS: SettingsFile = {
   addedAgents: [],
   disabledAgents: [],
   proxy: { mode: 'environment' },
+  agentProxies: {},
   terminal: { fontSize: 13 },
   git: { backgroundFetch: false, worktreeRoot: null },
   mcp: { kettu: { off: [] } },
@@ -499,6 +507,7 @@ export interface SettingsPatch {
     >
   >
   proxy?: ProxySettings
+  agentProxies?: Partial<Record<AgentId, AgentProxySettings | null>> // merged by agent; null clears
   terminal?: {
     shellPath?: null
     fontSize?: SettingsFile['terminal']['fontSize']
@@ -553,6 +562,8 @@ export interface HostSettings {
   addedAgents: AddedAgent[]
   disabledAgents: AgentId[]
   proxy: ProxySettings
+  /** Absent from a host whose sender predates it, which follows the global proxy alone. */
+  agentProxies?: SettingsFile['agentProxies']
   git: SettingsFile['git']
   mcp: SettingsFile['mcp']
   marketplace: SettingsFile['marketplace']

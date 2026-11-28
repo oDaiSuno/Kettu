@@ -380,6 +380,8 @@ export interface AgentSessionHooks {
   liveSessions(agentId: AgentId): number
   /** Connected sessions excluding un-adopted prepared drafts; falls back to `liveSessions`. */
   activeSessions?(agentId: AgentId): number
+  /** The sessions of an agent with a turn under way; falls back to `liveSessions`. */
+  busySessions?(agentId: AgentId): number
   agentExited(agentId: AgentId, info: ExitInfo): void
   signedIn(agentId: AgentId): void
   /** The agent's sign-in or account changed: release idle live sessions and defer busy ones. */
@@ -965,6 +967,10 @@ export class AgentManager {
   private readonly npmConfigs = new Map<string, Promise<NpmConfig | null>>()
   /** The host's requests to the internet, through the agents' proxy as it is at each one. */
   private readonly net: Fetch
+  /** Each agent's own requests, through the proxy its configuration leaves by. */
+  private readonly agentNets = new Map<AgentId, Fetch>()
+  /** Agents whose proxy moved while a turn was under way, to restart once it ends. */
+  private readonly proxyRestarts = new Set<AgentId>()
   hooks: AgentSessionHooks = {
     liveSessions: () => 0,
     agentExited: () => {},
@@ -1308,6 +1314,7 @@ export class AgentManager {
    */
   async settingsChanged(previous: HostSettings, next: HostSettings): Promise<AgentId[]> {
     const previousSlots = new Map(this.slots)
+    const repointed = this.repointedAgents(previous, next)
     const removed = this.syncAgents(next.addedAgents)
     for (const h of this.harnesses.values()) {
       const before = registeredByDefault(h.def.id, previous.agents)
@@ -1326,7 +1333,10 @@ export class AgentManager {
         if (slot) await this.stopProcess(slot)
       }),
     )
-    for (const agentId of removed) this.deps.removed?.(agentId)
+    for (const agentId of removed) {
+      this.proxyRestarts.delete(agentId)
+      this.deps.removed?.(agentId)
+    }
     // Turning an agent off stops its process and deletes nothing.
     const turnedOff = next.disabledAgents.filter((id) => !previous.disabledAgents.includes(id))
     await Promise.all(
@@ -1344,6 +1354,18 @@ export class AgentManager {
       slot.account = null
       slot.limits.clear()
       this.hooks.configChanged(slot.id)
+    }
+    // An agent whose way out moved leaves by the new one from its next start: a per-session agent's
+    // children take their environment from the process Kettu started for it, which keeps the one it
+    // was started with. One with a turn running keeps it until that turn ends.
+    for (const slot of repointed) {
+      const busy = this.hooks.busySessions ?? this.hooks.liveSessions
+      if (busy(slot.id) > 0) {
+        this.proxyRestarts.add(slot.id)
+        continue
+      }
+      this.proxyRestarts.delete(slot.id)
+      await this.stopProcess(slot)
     }
     // Turned on again, automatic updates take the target from the version the user moved to.
     const automatic = [...this.harnesses.values()].filter(
@@ -1372,6 +1394,32 @@ export class AgentManager {
     // start gets, and waits for the next one.
     for (const slot of this.slots.values()) this.emit(slot)
     return removed
+  }
+
+  /** The agents whose way out this change moved: their own proxy, or the global one they follow. */
+  private repointedAgents(previous: HostSettings, next: HostSettings): Slot[] {
+    const effective = (settings: HostSettings, id: AgentId): string =>
+      JSON.stringify(settings.agentProxies?.[id] ?? { global: settings.proxy })
+    return [...this.slots.values()].filter(
+      (slot) => effective(previous, slot.id) !== effective(next, slot.id),
+    )
+  }
+
+  /**
+   * A turn of an agent ended: one whose proxy moved while it ran restarts now, so its next turn and
+   * session leave by the new one. A turn already queued after it keeps that until its own end.
+   */
+  turnEnded(agentId: AgentId): void {
+    if (!this.proxyRestarts.has(agentId)) return
+    const slot = this.slots.get(agentId)
+    if (!slot) {
+      this.proxyRestarts.delete(agentId)
+      return
+    }
+    const busy = this.hooks.busySessions ?? this.hooks.liveSessions
+    if (busy(agentId) > 0) return
+    this.proxyRestarts.delete(agentId)
+    void this.stopProcess(slot)
   }
 
   // Lifecycle.
@@ -1571,6 +1619,18 @@ export class AgentManager {
     return slot.added && slot.def.addedEnv ? { ...launchEnv, ...slot.def.addedEnv } : launchEnv
   }
 
+  /**
+   * The host's requests on an agent's behalf, such as its balance, through the proxy that agent's
+   * own configuration leaves by. One is kept per agent, since each reads the setting at its request.
+   */
+  private agentNet(agentId: AgentId): Fetch {
+    const kept = this.agentNets.get(agentId)
+    if (kept) return kept
+    const net = proxyFetch(() => this.deps.env.agentEnv(agentId), this.deps.platform)
+    this.agentNets.set(agentId, net)
+    return net
+  }
+
   private async launch(slot: Slot, spec: LaunchSpec): Promise<AgentRuntime> {
     const { diagnostics } = this.deps
     const agentId = slot.id
@@ -1601,6 +1661,8 @@ export class AgentManager {
     slot.launchConfig = this.configIn(slot, env)
     this.emit(slot)
     diagnostics.event(agentId, 'start', formatCommand(spec.display, this.deps.platform))
+    // Which way out this session takes, so a connection that fails can be traced later.
+    diagnostics.event(agentId, 'network', this.deps.env.proxySource(agentId))
     const folderConfigOff = await this.folderConfigOff(slot, env)
     const { launched, connection } = this.connect(slot, spec, env, folderConfigOff)
     void launched.exited.then((info) => this.onExit(slot, launched, connection, info))
@@ -5402,13 +5464,18 @@ export class AgentManager {
       const key = await readDshKey(env)
       if (key) {
         read = {
-          usage: await readProviderUsage({ providerId: 'deepseek', key, now, fetch: this.net }),
+          usage: await readProviderUsage({
+            providerId: 'deepseek',
+            key,
+            now,
+            fetch: this.agentNet(slot.id),
+          }),
           expired: false,
         }
       }
     } else if (route === 'deepseek-account') {
       const token = await readDshAccountToken(env)
-      if (token) read = await readAccountBalance({ token, now, fetch: this.net })
+      if (token) read = await readAccountBalance({ token, now, fetch: this.agentNet(slot.id) })
     }
     const previous = slot.balanceRoute === route ? slot.balance : null
     // A failed read keeps the last balance of the same route, marked as old by its time; an

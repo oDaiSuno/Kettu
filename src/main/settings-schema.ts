@@ -26,6 +26,7 @@ import {
   RUNNING_SENDS,
   SIDEBAR_PAGES,
   type AddedAgent,
+  type AgentProxySettings,
   type HostSettings,
   type ListEdit,
   type ProxySettings,
@@ -351,6 +352,7 @@ const PROXY_PROTOCOLS = ['http:', 'https:', 'socks:', 'socks4:', 'socks5:']
 const MAX_PATH_LENGTH = 4096
 const MAX_URL_LENGTH = 2048
 const MAX_NO_PROXY_LENGTH = 4096
+const MAX_AGENT_PROXIES = 500
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -374,6 +376,32 @@ function checkProxy(value: unknown, path: string): string | null {
   }
   if (typeof value.noProxy !== 'string' || value.noProxy.length > MAX_NO_PROXY_LENGTH) {
     return `"${path}.noProxy" must be a string of at most ${MAX_NO_PROXY_LENGTH} characters`
+  }
+  return null
+}
+
+/** One agent's own proxy: going straight out, or the same URL and bypass rules as `proxy`. */
+function checkAgentProxyValue(value: unknown, path: string): string | null {
+  if (!isRecord(value)) return `"${path}" must be an object`
+  if (value.mode === 'direct') {
+    const extra = Object.keys(value).find((key) => key !== 'mode')
+    return extra ? `Unknown setting "${path}.${extra}"` : null
+  }
+  if (value.mode !== 'custom') return `"${path}.mode" must be one of "direct", "custom"`
+  return checkProxy(value, path)
+}
+
+/** The agents' own proxies as a patch sets them: each agent once, each entry valid or null. */
+function checkAgentProxies(value: unknown, path: string): string | null {
+  if (!isRecord(value)) return `"${path}" must be an object`
+  if (Object.keys(value).length > MAX_AGENT_PROXIES) {
+    return `"${path}" may hold at most ${MAX_AGENT_PROXIES} agents`
+  }
+  for (const [id, entry] of Object.entries(value)) {
+    if (!isAgentId(id)) return `"${path}.${id}" is not an agent id`
+    if (entry === null) continue
+    const problem = checkAgentProxyValue(entry, `${path}.${id}`)
+    if (problem) return problem
   }
   return null
 }
@@ -1268,6 +1296,11 @@ function normalizeProxy(proxy: ProxySettings): ProxySettings {
   return { mode: 'custom', url: proxy.url.trim(), noProxy: proxy.noProxy.trim() }
 }
 
+function normalizeAgentProxy(proxy: AgentProxySettings): AgentProxySettings {
+  if (proxy.mode === 'direct') return { mode: 'direct' }
+  return { mode: 'custom', url: proxy.url.trim(), noProxy: proxy.noProxy.trim() }
+}
+
 /**
  * Validates a change from the renderer. Anything unknown or out of range rejects the whole
  * patch, so a call either applies completely or changes nothing.
@@ -1324,6 +1357,9 @@ export function validateSettingsPatch(raw: unknown): SettingsPatch {
       }
     } else if (section === 'proxy') {
       const problem = checkProxy(value, 'proxy')
+      if (problem) problems.push(problem)
+    } else if (section === 'agentProxies') {
+      const problem = checkAgentProxies(value, 'agentProxies')
       if (problem) problems.push(problem)
     } else if (section === 'mcp') {
       const problem = checkMcp(value, 'mcp')
@@ -1494,6 +1530,15 @@ export function mergeSettings(
     )
   }
   if (patch.disabledAgents) next.disabledAgents = [...patch.disabledAgents]
+  if (patch.agentProxies) {
+    for (const [id, proxy] of Object.entries(patch.agentProxies) as [
+      AgentId,
+      AgentProxySettings | null,
+    ][]) {
+      if (proxy === null) delete next.agentProxies[id]
+      else next.agentProxies[id] = normalizeAgentProxy(proxy)
+    }
+  }
   if (patch.startModes) {
     for (const [id, mode] of Object.entries(patch.startModes) as [AgentId, string | null][]) {
       if (mode === null) delete next.startModes[id]
@@ -1709,6 +1754,7 @@ export function withMovedAgent(
   }
   next.disabledAgents = next.disabledAgents.filter((id) => id !== agentId)
   delete next.startModes[agentId]
+  delete next.agentProxies[agentId]
   if (next.general.defaultAgent === agentId) next.general.defaultAgent = null
   return next
 }
@@ -1828,6 +1874,9 @@ export function parseSettingsFile(raw: unknown): LoadedSettings {
     const problem = checkProxy(raw.proxy, 'proxy')
     if (problem) problems.push(problem)
     else settings.proxy = normalizeProxy(raw.proxy as ProxySettings)
+  }
+  if (raw.agentProxies !== undefined) {
+    settings.agentProxies = readAgentProxies(raw.agentProxies, problems)
   }
   if (raw.mcp !== undefined) {
     if (!isRecord(raw.mcp)) problems.push('"mcp" must be an object')
@@ -2068,6 +2117,25 @@ function readStartModes(raw: unknown, problems: string[]): SettingsFile['startMo
   return modes
 }
 
+/** Reads the agents' own proxies leniently: an entry that is not one of an agent is dropped. */
+function readAgentProxies(raw: unknown, problems: string[]): SettingsFile['agentProxies'] {
+  if (!isRecord(raw)) {
+    problems.push('"agentProxies" must be an object')
+    return {}
+  }
+  const proxies: SettingsFile['agentProxies'] = {}
+  for (const [id, entry] of Object.entries(raw)) {
+    if (!isAgentId(id)) {
+      problems.push(`"agentProxies.${id}" is not an agent id`)
+      continue
+    }
+    const problem = checkAgentProxyValue(entry, `agentProxies.${id}`)
+    if (problem) problems.push(problem)
+    else proxies[id] = normalizeAgentProxy(entry as AgentProxySettings)
+  }
+  return proxies
+}
+
 export function hostSettings(settings: SettingsFile, systemLocale: Locale): HostSettings {
   return {
     locale: resolveLocale(settings.general.language, systemLocale),
@@ -2076,6 +2144,7 @@ export function hostSettings(settings: SettingsFile, systemLocale: Locale): Host
     addedAgents: structuredClone(settings.addedAgents),
     disabledAgents: [...settings.disabledAgents],
     proxy: structuredClone(settings.proxy),
+    agentProxies: structuredClone(settings.agentProxies),
     git: { ...settings.git },
     mcp: structuredClone(settings.mcp),
     marketplace: structuredClone(settings.marketplace),
@@ -2115,6 +2184,7 @@ const HOST_SECTIONS: ReadonlySet<SettingsSection> = new Set([
   'addedAgents',
   'disabledAgents',
   'proxy',
+  'agentProxies',
   'git',
   'mcp',
   'marketplace',

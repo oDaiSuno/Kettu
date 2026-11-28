@@ -362,6 +362,35 @@ describe('settingsForReport', () => {
   })
 })
 
+describe('settingsForReport with an agent’s own proxy', () => {
+  it('keeps which agent has which proxy, without the credentials in its URL', () => {
+    const file = structuredClone(DEFAULT_SETTINGS) as SettingsFile
+    file.agentProxies = {
+      'antigravity~work': {
+        mode: 'custom',
+        url: 'http://ann:hunter2@agents.example.com:3128',
+        noProxy: '.corp',
+      },
+      'claude-code~personal': { mode: 'direct' },
+    }
+    const shown = JSON.stringify(settingsForReport(file))
+    expect(shown).not.toContain('hunter2')
+    expect(shown).not.toContain('ann:')
+    expect(shown).toContain('http://<redacted>@agents.example.com:3128')
+    expect(shown).toContain('"mode":"direct"')
+    expect(shown).toContain('.corp')
+  })
+
+  it('leaves a URL without credentials as it is', () => {
+    const file = structuredClone(DEFAULT_SETTINGS) as SettingsFile
+    file.agentProxies = {
+      antigravity: { mode: 'custom', url: 'http://plain.example.com:8080', noProxy: '' },
+    }
+    const shown = JSON.stringify(settingsForReport(file))
+    expect(shown).toContain('http://plain.example.com:8080')
+  })
+})
+
 describe('parseReportRequest', () => {
   const valid = { description: ' It froze ', range: { kind: 'today' }, extras: ['verbose'] }
 

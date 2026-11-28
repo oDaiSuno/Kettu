@@ -1681,6 +1681,7 @@ export class SessionManager {
     deps.agents.hooks = {
       liveSessions: (agentId) => this.connectedCount(agentId),
       activeSessions: (agentId) => this.connectedCount(agentId, false),
+      busySessions: (agentId) => this.busyCount(agentId),
       agentExited: (agentId, info) => this.agentExited(agentId, info),
       signedIn: (agentId) => this.agentSignedIn(agentId),
       accountChanged: (agentId) => this.accountChanged(agentId),
@@ -1875,6 +1876,21 @@ export class SessionManager {
     }
     visit(sessionId)
     return out
+  }
+
+  /** The sessions of an agent whose turn is under way, which a restart would cut short. */
+  private busyCount(agentId: AgentId): number {
+    let count = 0
+    for (const live of this.live.values()) {
+      const status = live.thread.session.status
+      if (
+        live.record.agentId === agentId &&
+        (status === 'running' || status === 'awaiting_permission')
+      ) {
+        count++
+      }
+    }
+    return count
   }
 
   private connectedCount(agentId: AgentId, includePrepared = true): number {
@@ -11801,6 +11817,9 @@ export class SessionManager {
     live.sendNext = false
     if (turn.attachments.length > 0) void this.deps.attachments?.release(turn.attachments)
     turn.attachments = []
+    // After the caller sets the session's status, which the agent reads to tell whether a turn is
+    // still under way.
+    if (first) queueMicrotask(() => this.deps.agents.turnEnded(live.record.agentId))
     this.deps.mcp?.turnEnded(live.id)
     this.deps.diagnostics.turnEnded(live.record.agentId, [live.id, live.record.acpSessionId])
     this.reportTurn(live, turn, stopReason)
