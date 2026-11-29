@@ -62,7 +62,10 @@ import { useWebHostStore } from './web-host'
 
 /** What the host sections ask of their host beyond its agent host. */
 export interface ScopeApi {
-  settings: Pick<KettuApi['settings'], 'addAgent' | 'renameAgent' | 'setAgentColor' | 'removeAgent'>
+  settings: Pick<
+    KettuApi['settings'],
+    'addAgent' | 'renameAgent' | 'setAgentColor' | 'setAgentSharing' | 'removeAgent'
+  >
   remote: KettuApi['remote']
   dialogs: Pick<
     KettuApi['dialogs'],
@@ -534,11 +537,12 @@ function createScope(hostId: string): OtherScope {
     request,
     api: {
       settings: {
-        addAgent: (harnessId, name, folder) =>
-          admin('settings.addAgent', { harnessId, name, folder }),
+        addAgent: (harnessId, name, config, folder) =>
+          admin('settings.addAgent', { harnessId, name, config, folder }),
         renameAgent: (agentId, name) => done(admin('settings.renameAgent', { agentId, name })),
         setAgentColor: (agentId, color) =>
           done(admin('settings.setAgentColor', { agentId, color })),
+        setAgentSharing: (agentId, on) => done(admin('settings.setAgentSharing', { agentId, on })),
         removeAgent: (agentId, trash) => done(admin('settings.removeAgent', { agentId, trash })),
       },
       remote: remoteApi,

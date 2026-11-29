@@ -502,10 +502,11 @@ export function webApi(link: HostLink, settings: WebSettings, context: WebHostCo
       get: () => settings.get(),
       update: (patch) => settings.update(patch),
       onChanged: (listener) => settings.onChanged(listener),
-      addAgent: (harnessId, name, folder) =>
-        admin('settings.addAgent', { harnessId, name, folder }),
+      addAgent: (harnessId, name, config, folder) =>
+        admin('settings.addAgent', { harnessId, name, config, folder }),
       renameAgent: (agentId, name) => done(admin('settings.renameAgent', { agentId, name })),
       setAgentColor: (agentId, color) => done(admin('settings.setAgentColor', { agentId, color })),
+      setAgentSharing: (agentId, on) => done(admin('settings.setAgentSharing', { agentId, on })),
       removeAgent: (agentId, trash) => done(admin('settings.removeAgent', { agentId, trash })),
     },
     themes: webThemes({

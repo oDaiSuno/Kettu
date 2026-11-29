@@ -47,7 +47,10 @@ export const ANTIGRAVITY: AgentDefinition = {
   },
   cli: AGY_CLI,
   // agy 1.5.17 has no variable that moves `~/.gemini`; `agy acp` takes it with this flag.
-  configFlag: { flag: '--gemini-dir', under: '.gemini' },
+  configFlag: { flag: '--gemini-dir' },
+  // The rules, skills, plugins and MCP servers agy reads for every project live in `config/` of
+  // that folder, while its sign-in, sessions and settings stay in the app data folder beside it.
+  configShares: { mode: 'only', entries: ['config'] },
   // agy keeps its Google sign-in in one keychain entry per computer whatever the folder, so a
   // second sign-in would replace the first; this keeps it in a file in the agent's own folder.
   addedEnv: { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1' },

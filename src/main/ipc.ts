@@ -534,12 +534,15 @@ export function registerIpcHandlers({
     actionLog.info('settings.update', { patch })
     return next
   })
-  handle('settings:add-agent', 3, (_, harness, name, folder) =>
-    agentFolders.add(harness, name, folder),
+  handle('settings:add-agent', 4, (_, harness, name, config, folder) =>
+    agentFolders.add(harness, name, config, folder),
   )
   handle('settings:rename-agent', 2, (_, id, name) => agentFolders.rename(id, name))
   handle('settings:set-agent-color', 2, (_, id, color) => {
     settings.colorAgent(id, color)
+  })
+  handle('settings:set-agent-sharing', 2, (_, id, on) => {
+    agentFolders.setSharing(id, on)
   })
   handle('settings:remove-agent', 2, (_, id, trash) => agentFolders.remove(id, trash))
   handle('login-item:status', 0, () => loginItemStatus())

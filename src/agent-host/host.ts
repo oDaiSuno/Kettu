@@ -5556,6 +5556,7 @@ export class AgentHost {
       'agents.spendReset': ({ agentId, creditId, requestId }) =>
         agents.spendReset(agentId, creditId, requestId),
       'agents.details': ({ agentId }) => agents.details(agentId),
+      'agents.reconcileConfig': ({ agentId }) => agents.reconcileConfig(agentId),
       'agents.claudeSettings': ({ agentId }) =>
         agents.claudeSettings(agentId, listedModels(this.agentOptions.get(agentId)?.config)),
       'agents.setClaudeSetting': ({ agentId, change }) => agents.setClaudeSetting(agentId, change),

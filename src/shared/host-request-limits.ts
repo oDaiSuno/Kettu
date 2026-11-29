@@ -41,6 +41,7 @@ export const HOST_REQUEST_LIMITS: Readonly<Record<HostMethod, number | null>> = 
   'agents.refreshLimits': AGENT_MS,
   'agents.spendReset': AGENT_MS,
   'agents.details': AGENT_MS,
+  'agents.reconcileConfig': HOST_MS,
   'agents.claudeSettings': HOST_MS,
   'agents.setClaudeSetting': HOST_MS,
   'agents.autoCompact': AGENT_MS,

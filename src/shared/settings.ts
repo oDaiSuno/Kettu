@@ -44,7 +44,7 @@ export type LightModel =
 export const LIGHT_MODEL_CHARS = 200
 
 export interface SettingsFile {
-  version: 1
+  version: 1 | 2
   agentRegistrationVersion?: 1
   /** Set once direct connections were turned on for a host that already had remote access on. */
   remoteDirectVersion?: 1
@@ -278,6 +278,9 @@ export interface AddedAgent {
   configDir: string // Kettu's own new folder, or one picked in a native dialog
   created: boolean // Kettu made the folder, so removing the agent offers to move it to the trash
   color?: AgentColor // the dot on its mark; absent in files from before it, see `agentColor`
+  // The harness's configuration is the one the user already has, linked into the agent's folder:
+  // its rules, skills and MCP servers, while its sign-in and sessions stay its own.
+  sharesConfig?: true
 }
 
 /** The colors of the dot that sets an added agent's mark apart from its harness's default. */

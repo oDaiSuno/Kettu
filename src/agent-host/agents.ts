@@ -12,6 +12,7 @@ import type {
   AgentInstallMethod,
   AgentProvider,
   AgentProviderAction,
+  AgentShareResult,
   AgentState,
   AgentStatus,
   AgentTask,
@@ -228,6 +229,8 @@ import {
   type TargetRelease,
   type VersionChoice,
 } from './harness-versions'
+import { harnessHome } from './harness-home'
+import { readShare, reconcileShare, type ShareInput } from './config-sharing'
 import { HostedRun, type HostedRunHooks } from './hosted-run'
 import { t } from './i18n'
 import {
@@ -411,6 +414,8 @@ export interface AgentManagerDeps extends DriverOverrides {
   settings(): HostSettings
   /** The folder hidden sessions run in: the reports' and the one that reads the options. */
   reportsDir: string
+  /** The home folder the harnesses' own folders hang under; the user's when not given. */
+  home?: string
   /** `<userData>/agents`, where package agents are installed. */
   adaptersDir: string
   /** The session router a per-session agent launches through; null without one. */
@@ -628,6 +633,8 @@ class Slot {
   signInAnswered = false
   /** The sign-in method the agent's own auth state file named when last read. */
   signInFile: string | null = null
+  /** What the last pass over the configuration it shares changed, for its page. */
+  lastShare: { at: number; changed: number; failed: number } | null = null
   /** It refused its account as one of its `movedAccounts`, until a sign-in or session succeeds. */
   accountRefused = false
   idleTimer: ReturnType<typeof setTimeout> | null = null
@@ -934,6 +941,8 @@ function registeredByDefault(harnessId: HarnessId, agents: HostSettings['agents'
 export class AgentManager {
   private readonly harnesses = new Map<HarnessId, Harness>()
   private readonly slots = new Map<AgentId, Slot>()
+  /** A pass over an agent's shared configuration, while one runs, so two join it. */
+  private readonly sharing = new Map<AgentId, Promise<AgentShareResult>>()
   /** Processes their stop did not end, kept listed and reaped at quit until they exit. */
   private readonly givenUp = new Map<AgentRun, Slot>()
   private readonly timings: AgentTimings
@@ -1598,6 +1607,13 @@ export class AgentManager {
     this.registeredSlot(agentId)
     this.assertEnabled(agentId)
     if (this.stopped) throw new Error(t('agent.hostStopping', { agent: slot.name }))
+    // The configuration it shares is linked in before the process reads it, and a link that
+    // cannot be made leaves the start to run with what the folder holds.
+    if (slot.added?.sharesConfig) {
+      await this.configSharePass(slot).catch((error: unknown) => {
+        diagnostics.log('warn', `config share ${agentId}: ${(error as Error).message}`)
+      })
+    }
     slot.state = 'starting'
     slot.detail = null
     slot.progress.clear()
@@ -5074,7 +5090,7 @@ export class AgentManager {
     const adapter = slot.h.detection?.state === 'available' ? slot.h.detection.adapter : null
     // The install in use, as for diagnostics: the one a start picks, or the fallback until then.
     const inUse = adapter?.current?.dir ?? adapter?.fallback?.dir
-    return readAgentDetails(harnessId, {
+    const details = await readAgentDetails(harnessId, {
       getEnv: (name) => this.deps.env.get(name, agentId),
       chosen: this.chosenFolder(slot),
       home: os.homedir(),
@@ -5086,6 +5102,50 @@ export class AgentManager {
           : null,
       log: (level, message) => this.deps.diagnostics.log(level, message),
     })
+    // Only an added agent shares its harness's configuration: the default one is that configuration.
+    if (!slot.added || !slot.def.configShares) return details
+    const share = await readShare(this.shareInput(slot))
+    return { ...details, share: { ...share, lastReconcile: slot.lastShare } }
+  }
+
+  /** Links the configuration the agent shares into its folder, or takes the links away. */
+  async reconcileConfig(agentId: AgentId): Promise<AgentShareResult> {
+    return this.configSharePass(this.registeredSlot(agentId))
+  }
+
+  /** One pass over the agent's folder, which a start, the page and a setting change join. */
+  private configSharePass(slot: Slot): Promise<AgentShareResult> {
+    const running = this.sharing.get(slot.id)
+    if (running) return running
+    const run = this.passOverShare(slot).finally(() => this.sharing.delete(slot.id))
+    this.sharing.set(slot.id, run)
+    return run
+  }
+
+  private async passOverShare(slot: Slot): Promise<AgentShareResult> {
+    const result = await reconcileShare(this.shareInput(slot))
+    slot.lastShare = {
+      at: Date.now(),
+      changed: result.changed.length,
+      failed: result.failures.length,
+    }
+    if (result.changed.length > 0 || result.failures.length > 0) {
+      this.deps.diagnostics.log(
+        result.failures.length > 0 ? 'warn' : 'info',
+        `config share ${slot.id}: ${result.shared.length} shared, ${result.changed.length} changed, ${result.failures.length} failed`,
+      )
+    }
+    return result
+  }
+
+  private shareInput(slot: Slot): ShareInput {
+    return {
+      def: slot.def,
+      agentConfigDir: slot.added?.configDir ?? null,
+      enabled: slot.added?.sharesConfig === true,
+      home: this.deps.home ?? os.homedir(),
+      platform: this.deps.platform,
+    }
   }
 
   mcpDiscoveryAgents(): { id: AgentId; harness: HarnessId; folder: string | null }[] {
@@ -5540,8 +5600,11 @@ export class AgentManager {
   private launchSignInCheck(slot: Slot, folder: string): LaunchedAgent {
     const words = this.display(slot)
     const flag = slot.def.configFlag!
-    const paths = this.deps.platform === 'win32' ? path.win32 : path.posix
-    const args = [...words.args, flag.flag, paths.join(folder, flag.under)]
+    const args = [
+      ...words.args,
+      flag.flag,
+      harnessHome(slot.def, folder, os.homedir(), this.deps.platform),
+    ]
     const base = this.deps.env.agentEnv(slot.id)
     const env = this.deps.launchEnv?.(slot.id, base) ?? base
     const spec: LaunchSpec = {
@@ -5685,11 +5748,10 @@ export class AgentManager {
 
   /** The launch's words with the flag that gives the process the agent's own folder, if any. */
   private folderArgs(slot: Slot): string[] {
-    const home = this.ownHome(slot)
+    const folder = this.ownHome(slot)
     const flag = slot.def.configFlag
-    if (!home || !flag) return []
-    const paths = this.deps.platform === 'win32' ? path.win32 : path.posix
-    return [flag.flag, paths.join(home, flag.under)]
+    if (!folder || !flag) return []
+    return [flag.flag, harnessHome(slot.def, folder, os.homedir(), this.deps.platform)]
   }
 
   /** Whether Kettu's MCP server is on for this agent, from the settings. */
@@ -6430,6 +6492,7 @@ export class AgentManager {
       configDir: config
         ? { runs: config.folder, active: active?.folder ?? null, created: !!slot.added?.created }
         : null,
+      ...(slot.def.configShares ? { configShare: true as const } : {}),
       kettuServer: {
         runs: this.kettuOn(slot.id),
         active: this.running(slot) ? (slot.runtime?.kettu ?? null) : null,

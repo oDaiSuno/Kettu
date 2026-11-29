@@ -252,9 +252,11 @@ const api: KettuApi = {
     get: () => invoke('settings:get'),
     update: (patch) => invoke('settings:update', patch),
     onChanged: onSettingsChanged,
-    addAgent: (harnessId, name, folder) => invoke('settings:add-agent', harnessId, name, folder),
+    addAgent: (harnessId, name, config, folder) =>
+      invoke('settings:add-agent', harnessId, name, config, folder),
     renameAgent: (agentId, name) => invoke('settings:rename-agent', agentId, name),
     setAgentColor: (agentId, color) => invoke('settings:set-agent-color', agentId, color),
+    setAgentSharing: (agentId, on) => invoke('settings:set-agent-sharing', agentId, on),
     removeAgent: (agentId, trash) => invoke('settings:remove-agent', agentId, trash),
   },
   themes: {

@@ -9,12 +9,15 @@ import { join, relative, isAbsolute } from 'node:path'
 import type { AddedAgent } from '@shared/settings'
 import {
   addedAgentId,
+  harnessOf,
   isAgentId,
   isHarnessId,
   MULTI_AGENT_HARNESSES,
   type AgentId,
   type HarnessId,
 } from '@shared/thread'
+import { addedAgentHome } from '../agent-host/harness-home'
+import { detachLinks } from './agent-links'
 import { t } from './i18n'
 import type { SettingsStore } from './settings'
 import { agentName, SettingsError } from './settings-schema'
@@ -93,12 +96,15 @@ export class AgentFolders {
   }
 
   /**
-   * Adds an agent to a harness that carries agents, with a new folder when `folder` is null.
-   * Resolves to the new agent's id.
+   * Adds an agent to a harness that carries agents: with a new folder of Kettu's, which may share
+   * the harness's configuration, or with a folder the user already has. Resolves to its id.
    */
-  async add(harness: unknown, name: unknown, folder: unknown): Promise<AgentId> {
+  async add(harness: unknown, name: unknown, config: unknown, folder: unknown): Promise<AgentId> {
     if (!isHarnessId(harness) || !MULTI_AGENT_HARNESSES.includes(harness)) {
       throw new SettingsError(`Agents cannot be added to "${String(harness)}"`)
+    }
+    if (config !== 'shared' && config !== 'new' && config !== 'existing') {
+      throw new SettingsError('"config" must be shared, new or existing')
     }
     const shown = agentName(name)
     const current = this.settings.get()
@@ -109,7 +115,8 @@ export class AgentFolders {
     )
     let configDir: string
     let created: boolean
-    if (folder === null) {
+    if (config !== 'existing') {
+      if (folder !== null) throw new SettingsError('A new folder cannot be picked')
       configDir = join(this.root, id)
       await mkdir(configDir, { recursive: true, mode: 0o700 })
       created = true
@@ -121,9 +128,21 @@ export class AgentFolders {
       configDir = folder
       created = false
     }
-    const agent: AddedAgent = { id, name: shown, configDir, created }
+    const agent: AddedAgent = {
+      id,
+      name: shown,
+      configDir,
+      created,
+      ...(created && config === 'shared' ? { sharesConfig: true as const } : {}),
+    }
     this.settings.addAgent(agent)
     return id
+  }
+
+  /** Turns an added agent's shared configuration on or off, for a folder Kettu made. */
+  setSharing(agentId: unknown, on: unknown): void {
+    if (!isAgentId(agentId)) throw new SettingsError(`Unknown agent "${String(agentId)}"`)
+    this.settings.setAgentSharing(agentId, on)
   }
 
   rename(agentId: unknown, name: unknown): void {
@@ -140,6 +159,15 @@ export class AgentFolders {
     if (typeof trash !== 'boolean') throw new SettingsError('"trash" must be a boolean')
     const agent = this.settings.get().addedAgents.find((candidate) => candidate.id === agentId)
     if (!agent && !isHarnessId(agentId)) throw new SettingsError(`No added agent "${agentId}"`)
+    // The links are Kettu's, and what they point at is the user's: they go before the folder does,
+    // so nothing that removes the folder can reach beyond it. An agent whose harness keeps its
+    // configuration in a folder of its own gets its links there, not at the folder's top.
+    if (agent) {
+      const platform = process.platform === 'win32' ? 'win32' : process.platform
+      const home = addedAgentHome(harnessOf(agent.id), agent.configDir, os.homedir(), platform)
+      await detachLinks(agent.configDir)
+      if (home !== agent.configDir) await detachLinks(home)
+    }
     this.settings.removeAgent(agentId)
     if (trash && agent?.created && this.inRoot(agent.configDir)) {
       await this.trash(agent.configDir)

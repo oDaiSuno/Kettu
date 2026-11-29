@@ -1867,6 +1867,7 @@ export function createValidators(platform: Platform): Validators {
       return { agentId: agentId(o), creditId, requestId }
     },
     'agents.details': agent,
+    'agents.reconcileConfig': agent,
     'agents.claudeSettings': agent,
     'agents.setClaudeSetting': (params) => {
       const o = fields(params)

@@ -6,6 +6,8 @@ import path from 'node:path'
 import type { AgentConfigItem, AgentDetails } from '@shared/agent-host'
 import type { Platform } from '@shared/platform'
 import type { AgentId, HarnessId } from '@shared/thread'
+import { ANTIGRAVITY } from './agents/antigravity'
+import { harnessHome } from './harness-home'
 import type { LogFn } from './storage'
 
 /** One configuration entry; `candidates` are the paths the agent tries, first choice first. */
@@ -444,18 +446,26 @@ export function configLocations(
       ]
     }
     case 'antigravity': {
-      // agy 1.5.9's data folder, and the instructions it reads for every project. An added agent's
-      // process takes `<its folder>/.gemini` with `--gemini-dir`.
-      const base = p.join(chosen ?? home, '.gemini')
+      // agy keeps the rules, skills, plugins and MCP servers it reads for every project in
+      // `config/` of its gemini folder (agy-customizations, the guide agy ships). An added agent's
+      // process takes `<its folder>/.gemini` with `--gemini-dir`, and its sign-in and sessions
+      // stay in the app data folder of that same gemini folder.
+      const base = harnessHome(ANTIGRAVITY, chosen, home, platform)
+      const config = p.join(base, 'config')
       return [
         chosen !== null
-          ? { id: 'folder', candidates: [chosen], env: null, chosen: true }
-          : { id: 'folder', candidates: [p.join(base, 'antigravity-cli')], env: null },
+          ? { id: 'folder', candidates: [config], env: null, chosen: true }
+          : { id: 'folder', candidates: [config], env: null },
+        {
+          id: 'settings',
+          candidates: [p.join(base, 'antigravity-cli', 'settings.json')],
+          env: null,
+        },
         {
           id: 'instructions',
-          candidates: [p.join(base, 'GEMINI.md'), p.join(base, 'AGENTS.md')],
+          candidates: [p.join(config, 'GEMINI.md'), p.join(config, 'AGENTS.md')],
           env: null,
-          fallback: p.join(base, 'GEMINI.md'),
+          fallback: p.join(config, 'GEMINI.md'),
         },
       ]
     }
@@ -657,7 +667,7 @@ export async function readAgentDetails(
   ])
   // The reads finish in any order; replay their logs in the order the page lists them.
   for (const [, entries] of [...items, version]) for (const entry of entries) ctx.log(...entry)
-  return { cliVersion: version[0], config: items.map(([item]) => item) }
+  return { cliVersion: version[0], config: items.map(([item]) => item), share: null }
 }
 
 /** Where the agent keeps MCP servers of its own, and what moved the file, if anything. */

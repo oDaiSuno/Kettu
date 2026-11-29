@@ -1124,6 +1124,8 @@
       "folderDefaultHint": "{{name}} in a terminal uses this folder too, so they share the same account and settings.",
       "folderNew": "A new folder",
       "folderNewHint": "Kettu creates it under .kettu/agents in your home folder; sign in once the agent is added.",
+      "folderShared": "Shared, in a new folder",
+      "folderSharedHint": "Its rules, skills, MCP servers and plugins are the ones you already have, so a change reaches both; sign-in and sessions stay its own. Kettu creates the folder under .kettu/agents.",
       "folderExisting": "A folder you already use",
       "folderExistingHint": "Choose one to share its settings and sign-in.",
       "choose": "Choose…",
@@ -1174,6 +1176,16 @@
     "createdByKettu": "created by Kettu",
     "chosenInKettu": "chosen in Kettu",
     "setByLine": "set by {{env}}",
+    "share": {
+      "name": "Shared configuration",
+      "sharedNames": "Shared with the configuration you already have: {{names}}",
+      "ownNames": "Its own: {{names}}",
+      "sourceMissing": "Nothing to share yet; it fills in the first time you use the harness.",
+      "off": "This agent uses a configuration of its own.",
+      "onButton": "Share mine",
+      "offButton": "Use its own",
+      "reconcile": "Check now"
+    },
     "color": {
       "name": "Color",
       "description": "The dot on its mark, wherever its sessions show.",

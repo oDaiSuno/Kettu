@@ -165,6 +165,14 @@ export interface PreferredProtocol {
   checked: string
 }
 
+/**
+ * Which entries of a harness's configuration folder an added agent shares with the folder the user
+ * already has. An entry it does not share stays the agent's own: its sign-in, its sessions, or a
+ * file whose content is the account itself.
+ */
+export type ConfigShare =
+  { mode: 'only'; entries: readonly string[] } | { mode: 'except'; entries: readonly string[] }
+
 export interface AgentDefinition {
   id: HarnessId
   name: string
@@ -225,11 +233,16 @@ export interface AgentDefinition {
   configVariable?: string
   /**
    * Moves its configuration folder with a flag of its launch instead of a variable: an added
-   * agent's process gets `flag <agent's folder>/<under>`. Its other commands have no such flag and
-   * find the folder under the home folder, so for that agent they run with the home folder moved
-   * to its folder (agy 1.5.17, whose print mode takes no `--gemini-dir`).
+   * agent's process gets `flag <its configuration folder>`. Its other commands have no such flag
+   * and find the folder under the home folder, so for that agent they run with the home folder
+   * moved to its folder (agy 1.5.17, whose print mode takes no `--gemini-dir`).
    */
-  configFlag?: { flag: string; under: string }
+  configFlag?: { flag: string }
+  /**
+   * The configuration an added agent shares with the folder the user already has: `only` links the
+   * entries it names, and `except` links every entry it does not name.
+   */
+  configShares?: ConfigShare
   /**
    * The file in which it keeps MCP servers of its own, besides its settings file: `project` is a
    * project's own, relative to its folder, and `listCommand` lists them in a session.

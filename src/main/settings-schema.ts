@@ -93,7 +93,7 @@ import {
 } from '@shared/thread'
 import { t } from './i18n'
 
-export const SETTINGS_VERSION = 1
+export const SETTINGS_VERSION = 2
 
 export class SettingsError extends Error {
   constructor(message: string) {
@@ -1676,6 +1676,29 @@ export function withAgentColor(
   return next
 }
 
+/**
+ * Turns an added agent's shared configuration on or off. Only a folder Kettu made can share it: a
+ * folder the user picked is already their own configuration.
+ */
+export function withAgentSharing(
+  current: SettingsFile,
+  agentId: unknown,
+  on: unknown,
+): SettingsFile {
+  const index = current.addedAgents.findIndex((agent) => agent.id === agentId)
+  if (index < 0) throw new SettingsError(`No added agent "${String(agentId)}"`)
+  if (typeof on !== 'boolean') throw new SettingsError('"on" must be a boolean')
+  const agent = current.addedAgents[index]!
+  if (on && !agent.created) {
+    throw new SettingsError('Only a folder Kettu made can share its harness configuration')
+  }
+  const next = structuredClone(current)
+  const stored: AddedAgent = { ...agent }
+  delete stored.sharesConfig
+  next.addedAgents[index] = on ? { ...stored, sharesConfig: true } : stored
+  return next
+}
+
 /** Points a created agent at the folder it was moved to. */
 export function withMovedAgent(
   current: SettingsFile,
@@ -1921,12 +1944,23 @@ function readAddedAgents(list: unknown[], problems: string[]): AddedAgent[] {
     const color = isAgentColor(entry.color)
       ? entry.color
       : AGENT_COLORS[agents.length % AGENT_COLORS.length]!
+    // Sharing the harness's configuration needs a folder Kettu made, since a picked folder is the
+    // user's own and already holds everything.
+    const sharesConfig = entry.sharesConfig !== undefined
+    if (sharesConfig && entry.sharesConfig !== true) {
+      problems.push(`"${path}.sharesConfig" must be true`)
+    } else if (sharesConfig && created !== true) {
+      problems.push(`"${path}.sharesConfig" needs a folder Kettu made`)
+    }
     agents.push({
       id,
       name: stored,
       configDir: configDir as string,
       created: created as boolean,
       color,
+      ...(sharesConfig && entry.sharesConfig === true && created === true
+        ? { sharesConfig: true as const }
+        : {}),
     })
   }
   return agents

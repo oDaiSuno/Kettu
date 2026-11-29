@@ -1116,6 +1116,8 @@
       "folderDefaultHint": "终端里的 {{name}} 也使用这个目录，账号和设置是同一份。",
       "folderNew": "新建一个",
       "folderNewHint": "Kettu 在你的主目录下的 .kettu/agents 里新建，加好后登录。",
+      "folderShared": "与现有配置共用",
+      "folderSharedHint": "规则、技能、MCP 和插件都用你已有的那一份，改一处两边生效；登录和会话仍然各管各的。Kettu 在主目录下的 .kettu/agents 里新建这个账号的文件夹。",
       "folderExisting": "用已有的",
       "folderExistingHint": "选择一个，与它共用设置和登录。",
       "choose": "选择…",
@@ -1166,6 +1168,16 @@
     "createdByKettu": "由 Kettu 创建",
     "chosenInKettu": "在 Kettu 中选定",
     "setByLine": "由 {{env}} 设定",
+    "share": {
+      "name": "共用的配置",
+      "sharedNames": "与现有配置共用：{{names}}",
+      "ownNames": "自己保留：{{names}}",
+      "sourceMissing": "还没找到可共用的配置，第一次用它之后会自动补上。",
+      "off": "这个账号使用自己的一份配置。",
+      "onButton": "改为共用",
+      "offButton": "改为各自一份",
+      "reconcile": "立即校正"
+    },
     "color": {
       "name": "颜色",
       "description": "它的标志上的小圆点，在它的会话出现的地方都会显示。",

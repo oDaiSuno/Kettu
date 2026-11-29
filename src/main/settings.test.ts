@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -14,6 +14,8 @@ import {
   effectiveDirect,
   hostSettings,
   mergeSettings,
+  parseSettingsFile,
+  SETTINGS_VERSION,
   validateSettingsPatch,
   withOwnRelay,
 } from './settings-schema'
@@ -1762,5 +1764,73 @@ describe('host remote read-only vs writable setting split', () => {
     expect(splitSettingsPatch({ remote: { enabled: false } }).host).toBeNull()
     expect(splitSettingsPatch({ remote: { terminal: true } }).host).toBeNull()
     expect(splitSettingsPatch({ remote: { direct: { port: 42000 } } }).host).toBeNull()
+  })
+})
+
+describe('an agent that shares the configuration this computer already has', () => {
+  it('keeps the flag, and writes a file of this version', async () => {
+    const store = await SettingsStore.load(dir)
+    const folder = join(dir, 'agents', 'antigravity~work')
+    await mkdir(folder, { recursive: true })
+
+    store.addAgent({
+      id: 'antigravity~work',
+      name: 'Work',
+      configDir: folder,
+      created: true,
+      sharesConfig: true,
+    })
+    await store.flush()
+
+    const written = JSON.parse(await readFile(join(dir, 'settings.json'), 'utf8'))
+    expect(written.version).toBe(SETTINGS_VERSION)
+    expect(written.addedAgents[0].sharesConfig).toBe(true)
+    const again = await SettingsStore.load(dir)
+    expect(again.get().addedAgents[0]?.sharesConfig).toBe(true)
+  })
+
+  it('turns the flag off without leaving a false behind', async () => {
+    const store = await SettingsStore.load(dir)
+    const folder = join(dir, 'agents', 'antigravity~work')
+    await mkdir(folder, { recursive: true })
+    store.addAgent({
+      id: 'antigravity~work',
+      name: 'Work',
+      configDir: folder,
+      created: true,
+      sharesConfig: true,
+    })
+
+    store.setAgentSharing('antigravity~work', false)
+    await store.flush()
+
+    const written = JSON.parse(await readFile(join(dir, 'settings.json'), 'utf8'))
+    expect(written.addedAgents[0]).not.toHaveProperty('sharesConfig')
+    expect(store.get().addedAgents[0]?.sharesConfig).toBeUndefined()
+  })
+
+  it('drops the flag from an agent whose folder the user picked', async () => {
+    const picked = join(dir, 'mine')
+
+    const loaded = parseSettingsFile({
+      version: SETTINGS_VERSION,
+      addedAgents: [
+        {
+          id: 'antigravity~work',
+          name: 'Work',
+          configDir: picked,
+          created: false,
+          sharesConfig: true,
+        },
+      ],
+    })
+
+    expect(loaded.settings.addedAgents[0]?.sharesConfig).toBeUndefined()
+    expect(loaded.problems.join(' ')).toContain('sharesConfig')
+  })
+
+  it('lets a build after this one read its file without writing over it', () => {
+    expect(parseSettingsFile({ version: SETTINGS_VERSION }).readOnly).toBe(false)
+    expect(parseSettingsFile({ version: SETTINGS_VERSION + 1 }).readOnly).toBe(true)
   })
 })

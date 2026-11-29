@@ -2,7 +2,7 @@
 // with `--gemini-dir` and keeps agy's token in a file there, never in the keychain entry the
 // default agent and the user's terminal `agy` share.
 
-import { chmod, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, readlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, type HostSettings } from '@shared/settings'
@@ -27,7 +27,7 @@ interface Launch {
 async function manager(
   program: string,
   folder: string,
-  options: { sessionRouterPath?: string | null } = {},
+  options: { sessionRouterPath?: string | null; home?: string; sharesConfig?: boolean } = {},
 ) {
   const root = await tempFolder('kettu-agy-agents-')
   const platform = process.platform === 'win32' ? 'win32' : process.platform
@@ -36,7 +36,15 @@ async function manager(
     locale: 'en',
     initialSetupDone: true,
     agents: { antigravity: { enabled: true, binaryPath: program } },
-    addedAgents: [{ id: 'antigravity~work', name: 'Work', configDir: folder, created: true }],
+    addedAgents: [
+      {
+        id: 'antigravity~work',
+        name: 'Work',
+        configDir: folder,
+        created: true,
+        ...(options.sharesConfig ? { sharesConfig: true as const } : {}),
+      },
+    ],
     disabledAgents: [],
     proxy: DEFAULT_SETTINGS.proxy,
     git: DEFAULT_SETTINGS.git,
@@ -89,6 +97,7 @@ async function manager(
     settings: () => settings,
     reportsDir: path.join(root, 'reports'),
     adaptersDir: root,
+    ...(options.home !== undefined ? { home: options.home } : {}),
     ...(options.sessionRouterPath !== undefined
       ? { sessionRouterPath: options.sessionRouterPath }
       : {}),
@@ -157,5 +166,41 @@ describe('an added Google Antigravity agent', () => {
       program,
       'acp',
     ])
+  })
+})
+
+describe('an added Google Antigravity agent that shares the configuration', () => {
+  it('links the rules into its own folder before its process starts', async () => {
+    const home = await tempFolder('kettu-agy-share-home-')
+    await mkdir(path.join(home, '.gemini', 'config'), { recursive: true })
+    await writeFile(path.join(home, '.gemini', 'config', 'AGENTS.md'), '# the rules I use\n')
+    const folder = path.join(home, 'agents', 'antigravity~work')
+    const program = path.join(home, process.platform === 'win32' ? 'agy.cmd' : 'agy')
+    await writeFile(program, '')
+    await chmod(program, 0o755)
+    const { agents } = await manager(program, folder, { home, sharesConfig: true })
+
+    await expect(agents.ensureReady('antigravity~work')).rejects.toThrow()
+
+    expect(await readlink(path.join(folder, '.gemini', 'config'))).toBe(
+      path.join(home, '.gemini', 'config'),
+    )
+    expect(await readFile(path.join(folder, '.gemini', 'config', 'AGENTS.md'), 'utf8')).toBe(
+      '# the rules I use\n',
+    )
+  })
+
+  it('links nothing when it keeps a configuration of its own', async () => {
+    const home = await tempFolder('kettu-agy-own-home-')
+    await mkdir(path.join(home, '.gemini', 'config'), { recursive: true })
+    const folder = path.join(home, 'agents', 'antigravity~work')
+    const program = path.join(home, process.platform === 'win32' ? 'agy.cmd' : 'agy')
+    await writeFile(program, '')
+    await chmod(program, 0o755)
+    const { agents } = await manager(program, folder, { home })
+
+    await expect(agents.ensureReady('antigravity~work')).rejects.toThrow()
+
+    expect(await readlink(path.join(folder, '.gemini', 'config')).catch(() => null)).toBeNull()
   })
 })

@@ -498,13 +498,25 @@ export class HostAdmin {
         return this.hostPart()
       }
       case 'settings.addAgent': {
-        const { harnessId, name, folder } = fields(params)
-        if (folder === null) return agentFolders.add(harnessId, name, null)
+        const { harnessId, name, config, folder } = fields(params)
+        if (config !== 'shared' && config !== 'new' && config !== 'existing') {
+          throw invalid('"config" must be shared, new or existing')
+        }
+        if (config !== 'existing') {
+          if (folder !== null) throw invalid('A new folder cannot be picked')
+          return agentFolders.add(harnessId, name, config, null)
+        }
         const typed = typedPath(folder, 'folder', platform)
         if (!(await isDirectory(typed))) throw invalid(t('hostAdmin.notFolder', { path: typed }))
         // As the dialog's folder is, once the host has checked it.
         agentFolders.remember(typed)
-        return agentFolders.add(harnessId, name, typed)
+        return agentFolders.add(harnessId, name, config, typed)
+      }
+      case 'settings.setAgentSharing': {
+        const { agentId, on } = fields(params)
+        if (typeof on !== 'boolean') throw invalid('"on" must be a boolean')
+        agentFolders.setSharing(agentId, on)
+        return null
       }
       case 'settings.renameAgent': {
         const { agentId, name } = fields(params)

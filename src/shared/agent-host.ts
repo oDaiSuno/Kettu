@@ -698,6 +698,9 @@ export interface AgentStatus {
   // The configuration folder a start uses and the one the running process uses (null while none
   // runs); null for an agent whose folder cannot be chosen. `created`: Kettu made it.
   configDir: { runs: string; active: string | null; created: boolean } | null
+  // The harness can share its configuration with an added agent, which then reads the rules,
+  // skills and MCP servers the user already has. Absent for a harness that shares none.
+  configShare?: true
   // Whether a start gets Kettu's MCP server, and whether the running process got it (null
   // while none runs).
   kettuServer: { runs: boolean; active: boolean | null }
@@ -762,11 +765,31 @@ export const MAX_PINNED_MODELS = 4
 /** How many of an agent's recently used models the host keeps. */
 export const MAX_RECENT_MODELS = 8
 
+/** Why one of an agent's own entries is not shared. */
+export type AgentShareWhy = 'real' | 'elsewhere' | 'dangling'
+
+/** What a pass over an added agent's folder found, and what it changed. */
+export interface AgentShareResult {
+  enabled: boolean
+  /** The folder the harness reads its configuration from, which the agent links into. */
+  source: string | null
+  shared: string[]
+  own: Array<{ name: string; why: AgentShareWhy }>
+  changed: string[]
+  failures: Array<{ name: string; reason: string }>
+  sourceMissing: boolean
+  refused: 'same-home' | 'nested' | null
+}
+
 /** An agent's page in Settings › Agents: what its status leaves out, read when the page opens. */
 export interface AgentDetails {
   /** The CLI an adapter runs, such as Claude Code inside its ACP adapter; null for the others. */
   cliVersion: string | null
   config: AgentConfigItem[]
+  /** The configuration it shares with the folder its harness already has; null when it shares none. */
+  share:
+    | (AgentShareResult & { lastReconcile: { at: number; changed: number; failed: number } | null })
+    | null
 }
 
 /** One model's row of a Claude Code agent's auto-compact window setting. */
@@ -1435,6 +1458,9 @@ export interface HostContract {
     result: { code: ResetSpendCode }
   }
   'agents.details': { params: { agentId: AgentId }; result: AgentDetails }
+  // Links the harness's own configuration into the agent's folder, or takes the links away, and
+  // answers what the folder holds now.
+  'agents.reconcileConfig': { params: { agentId: AgentId }; result: AgentShareResult }
   // A Claude Code agent's auto-compact windows and prompt cache duration, read from its settings
   // file; rejects with the reason when the file cannot be read.
   'agents.claudeSettings': { params: { agentId: AgentId }; result: ClaudeSettings }
@@ -2887,6 +2913,7 @@ export const HOST_METHODS = [
   'agents.refreshLimits',
   'agents.spendReset',
   'agents.details',
+  'agents.reconcileConfig',
   'agents.claudeSettings',
   'agents.setClaudeSetting',
   'agents.autoCompact',

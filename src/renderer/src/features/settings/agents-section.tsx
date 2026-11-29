@@ -325,7 +325,7 @@ function AddAgentDialog({
   const { t } = useTranslation(['settings', 'common'])
   const [harness, setHarness] = useState<HarnessId>(harnesses[0]?.harnessId ?? 'claude-code')
   const [name, setName] = useState('')
-  const [folder, setFolder] = useState<'default' | 'new' | 'existing'>('default')
+  const [folder, setFolder] = useState<'default' | 'shared' | 'new' | 'existing'>('default')
   const [picked, setPicked] = useState<string | null>(null)
   const [login, setLogin] = useState<Login>('terminal')
   const [site, setSite] = useState<CodebuddySite>('international')
@@ -335,7 +335,15 @@ function AddAgentDialog({
   const chosen = harnesses.find((h) => h.harnessId === harness) ?? harnesses[0]
   const canUseDefault = chosen?.registered === false
   const multiple = !!chosen && MULTI_AGENT_HARNESSES.includes(chosen.harnessId)
-  const selectedFolder = folder === 'default' && !canUseDefault ? 'new' : folder
+  const canShare = multiple && chosen?.configShare === true
+  const selectedFolder =
+    folder === 'default' && !canUseDefault
+      ? canShare
+        ? 'shared'
+        : 'new'
+      : folder === 'shared' && !canShare
+        ? 'new'
+        : folder
   const useDefault = selectedFolder === 'default'
   const trimmed = useDefault ? (chosen?.harnessName ?? '') : name.trim()
   const tooLong = [...trimmed].length > AGENT_NAME_CHARS
@@ -382,12 +390,15 @@ function AddAgentDialog({
     setBusy(true)
     setError(null)
     try {
+      const config =
+        selectedFolder === 'shared' ? 'shared' : selectedFolder === 'existing' ? 'existing' : 'new'
       const id = useDefault
         ? chosen.harnessId
         : await api.settings.addAgent(
             chosen.harnessId,
             trimmed,
-            selectedFolder === 'new' ? null : picked,
+            config,
+            config === 'existing' ? picked : null,
           )
       if (useDefault) {
         await useSettingsStore.getState().update({
@@ -395,6 +406,10 @@ function AddAgentDialog({
         })
       }
       await listed(useAgentsStore, id)
+      if (!useDefault && config === 'shared') {
+        // Links the folder now, so its page shows what it shares before its first start.
+        await request('agents.reconcileConfig', { agentId: id }).catch(() => null)
+      }
       if (keyOnly) {
         await request('agents.setCodebuddySite', { agentId: id, change: { site } })
       }
@@ -490,6 +505,14 @@ function AddAgentDialog({
                 )}
                 {multiple && (
                   <>
+                    {canShare && (
+                      <Choice
+                        value="shared"
+                        checked={selectedFolder === 'shared'}
+                        title={t('agents.add.folderShared')}
+                        description={t('agents.add.folderSharedHint')}
+                      />
+                    )}
                     <Choice
                       value="new"
                       checked={selectedFolder === 'new'}
@@ -1322,6 +1345,77 @@ function ApiKeyDialog({
   )
 }
 
+/** The configuration an added agent shares with the folder its harness already has. */
+function ConfigShareRow({ status }: { status: AgentStatus }) {
+  const { api, request, useAgentsStore } = useHostScope()
+  const { t } = useTranslation('settings')
+  const share = useAgentsStore((s) => s.details[status.id]?.share ?? null)
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
+  // A folder the user picked is their own configuration, and a default agent is the harness's.
+  if (!status.configDir?.created || !share) return null
+  const run = async (on: boolean): Promise<void> => {
+    setBusy(true)
+    setFailed(null)
+    try {
+      await api.settings.setAgentSharing(status.id, on)
+      await request('agents.reconcileConfig', { agentId: status.id })
+      await useAgentsStore.getState().loadDetails(status.id)
+    } catch (error) {
+      setFailed(errorMessage(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const source = share.source
+  const description = share.enabled
+    ? source && !share.sourceMissing
+      ? t('agents.share.sharedNames', { names: share.shared.join(', ') || '—' })
+      : t('agents.share.sourceMissing')
+    : t('agents.share.off')
+  const own = share.own.map((entry) => entry.name)
+  const failure =
+    failed ?? (share.failures[0] ? `${share.failures[0].name}: ${share.failures[0].reason}` : null)
+  return (
+    <RowShell id="config-share">
+      <RowLine
+        text={
+          <RowText
+            name={t('agents.share.name')}
+            description={
+              <span className="k-place">
+                {share.enabled && source && (
+                  <span title={source} data-selectable="" className="k-mono k-rtl">
+                    {'\u200E'}
+                    {source}
+                    {'\u200E'}
+                  </span>
+                )}
+                <span className="k-place__after">· {description}</span>
+                {own.length > 0 && (
+                  <span className="k-place__after">
+                    · {t('agents.share.ownNames', { names: own.join(', ') })}
+                  </span>
+                )}
+              </span>
+            }
+          />
+        }
+      >
+        {share.enabled && (
+          <SetButton variant="ghost" disabled={busy} onClick={() => void run(true)}>
+            {t('agents.share.reconcile')}
+          </SetButton>
+        )}
+        <SetButton variant="ghost" loading={busy} onClick={() => void run(!share.enabled)}>
+          {share.enabled ? t('agents.share.offButton') : t('agents.share.onButton')}
+        </SetButton>
+      </RowLine>
+      {failure && <p className="kettu-sd__error">{failure}</p>}
+    </RowShell>
+  )
+}
+
 /** Where the agent reads its configuration, and the harness it runs on. */
 function ConfigurationGroup({ status }: { status: AgentStatus }) {
   const { hostId, useAgentsStore } = useHostScope()
@@ -1376,6 +1470,7 @@ function ConfigurationGroup({ status }: { status: AgentStatus }) {
             <p className="ui-ss-empty">{t('agents.noConfig')}</p>
           </RowShell>
         )}
+        {details?.share && <ConfigShareRow status={status} />}
       </RowGroup>
     </section>
   )

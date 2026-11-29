@@ -296,13 +296,21 @@ export interface IpcInvokeContract {
   'dialog:choose-agent-binary': { args: [harnessId: HarnessId]; result: string | null }
   // A folder for an agent to add, which `settings:add-agent` then accepts; null when cancelled.
   'dialog:choose-agent-folder': { args: []; result: string | null }
-  // `folder`: one the dialog returned, or null for a new folder Kettu makes. Resolves to the id.
+  // `config`: 'shared' links the harness's own configuration into a new folder Kettu makes, 'new'
+  // makes a folder of its own, and 'existing' takes the folder the dialog returned.
   'settings:add-agent': {
-    args: [harnessId: HarnessId, name: string, folder: string | null]
+    args: [
+      harnessId: HarnessId,
+      name: string,
+      config: 'shared' | 'new' | 'existing',
+      folder: string | null,
+    ]
     result: AgentId
   }
   'settings:rename-agent': { args: [agentId: AgentId, name: string]; result: void }
   'settings:set-agent-color': { args: [agentId: AgentId, color: AgentColor]; result: void }
+  // `on`: the agent reads the harness's own configuration, or keeps one of its own.
+  'settings:set-agent-sharing': { args: [agentId: AgentId, on: boolean]; result: void }
   // `trash`: move the folder Kettu made for the agent to the trash.
   'settings:remove-agent': { args: [agentId: AgentId, trash: boolean]; result: void }
   'dialog:choose-shell': { args: []; result: string | null }
@@ -973,11 +981,18 @@ export interface KettuApi {
     get(): Promise<SettingsFile>
     update(patch: SettingsPatch): Promise<SettingsFile>
     onChanged(listener: (settings: SettingsFile) => void): () => void
-    /** Adds an agent to Claude Code or Codex, in a folder from `chooseAgentFolder` or a new one. */
-    addAgent(harnessId: HarnessId, name: string, folder: string | null): Promise<AgentId>
+    /** Adds an agent to one of the harnesses that carry them, in a folder of its own or a picked one. */
+    addAgent(
+      harnessId: HarnessId,
+      name: string,
+      config: 'shared' | 'new' | 'existing',
+      folder: string | null,
+    ): Promise<AgentId>
     renameAgent(agentId: AgentId, name: string): Promise<void>
     /** The dot on an added agent's mark. */
     setAgentColor(agentId: AgentId, color: AgentColor): Promise<void>
+    /** Whether the agent reads the harness's own configuration or keeps one of its own. */
+    setAgentSharing(agentId: AgentId, on: boolean): Promise<void>
     removeAgent(agentId: AgentId, trash: boolean): Promise<void>
   }
   /** The themes folder, which main reads and checks; the page never names a path. */

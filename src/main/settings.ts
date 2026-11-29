@@ -16,6 +16,7 @@ import {
   withFirstStart,
   withAgentBinary,
   withAgentColor,
+  withAgentSharing,
   withDirectPort,
   withMovedAgent,
   withoutAgent,
@@ -230,6 +231,10 @@ export class SettingsStore {
     return this.replace(withAgentColor(this.current, agentId, color))
   }
 
+  setAgentSharing(agentId: unknown, on: unknown): SettingsFile {
+    return this.replace(withAgentSharing(this.current, agentId, on))
+  }
+
   removeAgent(agentId: AgentId): SettingsFile {
     return this.replace(withoutAgent(this.current, agentId))
   }
@@ -277,6 +282,11 @@ export class SettingsStore {
   }
 
   private save(): void {
+    // Every write carries the schema version this build reads, so a file of an older one is
+    // rewritten as this one, and a build that comes after knows to read it before writing.
+    if (this.current.version < SETTINGS_VERSION) {
+      this.current = { ...this.current, version: SETTINGS_VERSION }
+    }
     this.writer?.schedule(this.current)
   }
 }
